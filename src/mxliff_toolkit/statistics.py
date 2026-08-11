@@ -1,53 +1,42 @@
-from .constants import MS_NS
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Edwal Rospigliosi
+
+"""MXLIFF statistics engine, independent of the GUI."""
+
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from .constants import MATCH_BUCKET_ORDER
+from .models import BucketStats, FileStatistics
 from .parser import (
-    lname,
     attrs_local,
-    recursive_text,
+    confirmation,
     count_words,
+    lname,
     locked_from_attrs,
     match_bucket,
-    confirmation,
+    recursive_text,
 )
 
-import xml.etree.ElementTree as ET
-from collections import Counter
+
+def _new_buckets() -> dict[str, BucketStats]:
+    return {name: BucketStats() for name in MATCH_BUCKET_ORDER}
 
 
-
-def analyze_file(path):
+def analyze_file(path: str | Path) -> FileStatistics:
+    """Analyze one MXLIFF file and return workload/match statistics."""
     path = Path(path)
     root = ET.parse(path).getroot()
 
-    result = {
-        "file": path.name,
-        "path": str(path),
-        "total_segments": 0,
-        "locked_segments": 0,
-        "locked_words": 0,
-        "unlocked_segments": 0,
-        "unlocked_words": 0,
-        "confirmed_segments": 0,
-        "partial_segments": 0,
-        "remaining_segments": 0,
-        "confirmed_words": 0,
-        "partial_words": 0,
-        "remaining_words": 0,
-        "buckets": {}
-    }
-
-    bucket_names = [
-        "Context match", "100%", "95–99%", "85–94%",
-        "75–84%", "50–74%", "New / no TM", "Non-translatable"
-    ]
-    for b in bucket_names:
-        result["buckets"][b] = {"segments": 0, "words": 0, "remaining_segments": 0, "remaining_words": 0}
+    result = FileStatistics.for_path(path)
+    result.buckets = _new_buckets()
 
     for tu in root.iter():
         if lname(tu.tag) != "trans-unit":
             continue
 
-        a = attrs_local(tu)
-        result["total_segments"] += 1
+        attrs = attrs_local(tu)
+        result.total_segments += 1
 
         source = None
         for child in tu:
@@ -56,51 +45,60 @@ def analyze_file(path):
                 break
 
         words = count_words(recursive_text(source))
-        is_locked = locked_from_attrs(a)
+        is_locked = locked_from_attrs(attrs)
 
         if is_locked:
-            result["locked_segments"] += 1
-            result["locked_words"] += words
+            result.locked_segments += 1
+            result.locked_words += words
             continue
 
-        result["unlocked_segments"] += 1
-        result["unlocked_words"] += words
+        result.unlocked_segments += 1
+        result.unlocked_words += words
 
-        state = confirmation(a)
-        bucket = match_bucket(a)
-        bd = result["buckets"][bucket]
-        bd["segments"] += 1
-        bd["words"] += words
+        state = confirmation(attrs)
+        bucket_name = match_bucket(attrs)
+        bucket = result.buckets.setdefault(bucket_name, BucketStats())
+        bucket.segments += 1
+        bucket.words += words
 
         if state == "Confirmed":
-            result["confirmed_segments"] += 1
-            result["confirmed_words"] += words
+            result.confirmed_segments += 1
+            result.confirmed_words += words
         elif state == "Partial":
-            result["partial_segments"] += 1
-            result["partial_words"] += words
+            result.partial_segments += 1
+            result.partial_words += words
         else:
-            result["remaining_segments"] += 1
-            result["remaining_words"] += words
-            bd["remaining_segments"] += 1
-            bd["remaining_words"] += words
+            result.remaining_segments += 1
+            result.remaining_words += words
+            bucket.remaining_segments += 1
+            bucket.remaining_words += words
 
     return result
 
-def combine(results, label="TOTAL"):
-    total = {
-        "file": label, "path": "",
-        "total_segments": 0, "locked_segments": 0, "locked_words": 0,
-        "unlocked_segments": 0, "unlocked_words": 0,
-        "confirmed_segments": 0, "partial_segments": 0, "remaining_segments": 0,
-        "confirmed_words": 0, "partial_words": 0, "remaining_words": 0,
-        "buckets": {}
-    }
-    keys = [k for k in total if k not in ("file", "path", "buckets")]
-    for r in results:
-        for k in keys:
-            total[k] += r[k]
-        for b, d in r["buckets"].items():
-            dst = total["buckets"].setdefault(b, {"segments":0,"words":0,"remaining_segments":0,"remaining_words":0})
-            for k in dst:
-                dst[k] += d[k]
+
+def combine(results: list[FileStatistics], label: str = "TOTAL") -> FileStatistics:
+    """Combine multiple file statistics into one summary object."""
+    total = FileStatistics(file=label)
+    total.buckets = _new_buckets()
+
+    numeric_fields = (
+        "total_segments",
+        "locked_segments",
+        "locked_words",
+        "unlocked_segments",
+        "unlocked_words",
+        "confirmed_segments",
+        "partial_segments",
+        "remaining_segments",
+        "confirmed_words",
+        "partial_words",
+        "remaining_words",
+    )
+
+    for result in results:
+        for field_name in numeric_fields:
+            setattr(total, field_name, getattr(total, field_name) + getattr(result, field_name))
+        for bucket_name, bucket in result.buckets.items():
+            total.buckets.setdefault(bucket_name, BucketStats()).add(bucket)
+
     return total
