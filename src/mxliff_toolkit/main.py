@@ -6,12 +6,17 @@ import re, os, sys, csv, json
 from pathlib import Path
 from datetime import datetime
 
-APP_NAME = "MXLIFF Stats Companion"
-CONFIG_DIR = Path(os.getenv("APPDATA", Path.home())) / "MXLIFFStatsCompanion"
-CONFIG_FILE = CONFIG_DIR / "config.json"
-HISTORY_FILE = CONFIG_DIR / "history.json"
-
-MS_NS = "http://www.memsource.com/mxlf/2.0"
+from .constants import (
+    APP_NAME,
+    VERSION,
+    AUTHOR,
+    WEBSITE,
+    LICENSE_NAME,
+    CONFIG_DIR,
+    CONFIG_FILE,
+    HISTORY_FILE,
+    MS_NS,
+)
 
 def lname(tag):
     return tag.split("}", 1)[1] if "}" in tag else tag
